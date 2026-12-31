@@ -53,6 +53,18 @@ agent-effect-check demo
 agent-effect-check demo --negative-control  # deliberately fails with exit 1
 ```
 
+Windows PowerShell (isolated local wheel install, no runtime dependencies):
+
+```powershell
+python -m pip wheel --no-deps . -w "$env:TEMP\effects-wheel"
+python -m venv .venv
+$wheel = (Get-ChildItem "$env:TEMP\effects-wheel" -Filter "*.whl" | Select-Object -First 1).FullName
+.\.venv\Scripts\python.exe -m pip install --no-index --no-deps $wheel
+.\.venv\Scripts\agent-effect-check.exe --version
+.\.venv\Scripts\agent-effect-check.exe demo                    # exit 0
+.\.venv\Scripts\agent-effect-check.exe demo --negative-control # deliberately fails with exit 1
+```
+
 Use `from agent_effects import Case, Step, run_contract` to write checks
 for your own trusted, disposable local adapter. The CLI demonstration is
 synthetic. The [complete separate consumer](examples/receipt-consumer/README.md)

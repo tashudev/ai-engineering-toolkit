@@ -1,0 +1,85 @@
+name: Windows Smoke Test
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-installed-cli-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build wheel and smoke-test installed CLI on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $work = Join-Path $env:RUNNER_TEMP "agent-effect-smoke"
+          $wheelDir = Join-Path $work "wheel"
+          $venvDir = Join-Path $work "venv"
+          New-Item -ItemType Directory -Force -Path $wheelDir | Out-Null
+
+          python -m pip wheel --no-deps . -w $wheelDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m venv $venvDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $py = Join-Path $venvDir "Scripts\python.exe"
+          $cli = Join-Path $venvDir "Scripts\agent-effect-check.exe"
+          $wheel = (Get-ChildItem -Path $wheelDir -Filter "*.whl" | Select-Object -First 1).FullName
+
+          & $py -m pip install --no-index --no-deps $wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $outside = Join-Path $work "outside"
+          New-Item -ItemType Directory -Force -Path $outside | Out-Null
+          Push-Location $outside
+          try {
+            & $py -c "import agent_effects, os, sys; p = os.path.abspath(agent_effects.__file__); print('agent_effects:', p); assert os.path.abspath(sys.prefix).lower() in p.lower(), f'expected venv path, got {p}'"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            $ver = (& $cli --version).Trim()
+            Write-Host "agent-effect-check --version: $ver"
+            if ($LASTEXITCODE -ne 0 -or $ver -ne "0.1.0") {
+              throw "Expected version 0.1.0, got '$ver' (exit $LASTEXITCODE)"
+            }
+
+            $demoOut = Join-Path $work "effects-demo.json"
+            & $cli demo | Set-Content -Encoding utf8 -Path $demoOut
+            $demoExit = $LASTEXITCODE
+            Write-Host "agent-effect-check demo exit: $demoExit"
+            if ($demoExit -ne 0) {
+              throw "Expected exit 0 for demo, got $demoExit"
+            }
+            $report = Get-Content -Raw -Path $demoOut | ConvertFrom-Json
+            if ($report.passed -isnot [bool] -or $report.passed -ne $true) {
+              throw "Expected demo JSON passed to be true"
+            }
+
+            $negOut = Join-Path $work "effects-demo-negative.json"
+            & $cli demo --negative-control | Set-Content -Encoding utf8 -Path $negOut
+            $negExit = $LASTEXITCODE
+            Write-Host "agent-effect-check demo --negative-control exit: $negExit"
+            if ($negExit -ne 1) {
+              throw "Expected exit 1 for demo --negative-control, got $negExit"
+            }
+            $report = Get-Content -Raw -Path $negOut | ConvertFrom-Json
+            if ($report.passed -isnot [bool] -or $report.passed -ne $false) {
+              throw "Expected neg JSON passed to be false"
+            }
+          }
+          finally {
+            Pop-Location
+          }
+          exit 0
